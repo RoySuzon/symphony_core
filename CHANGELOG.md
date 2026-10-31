@@ -10,6 +10,21 @@ breaking changes. See "Versioning policy" in [README.md](README.md) and
 
 ## [Unreleased]
 
+### Added
+
+- `RestAuthAdapter.refreshWithAccessToken` for backends that renew a session
+  with the current access token instead of a refresh token.
+- `AuthAdapter.canRefresh(tokens)`, so adapters decide whether a session can
+  be renewed (defaults to "a refresh token is present").
+- `SessionTokenDelegate.refreshBeforeExpiry` (default 60 seconds, capped at
+  half the token lifetime): access tokens about to expire are refreshed
+  before the request is sent instead of after a `401`.
+
+### Changed
+
+- `AuthRepositoryImpl` asks the adapter (`canRefresh`) instead of checking
+  for a refresh token itself.
+
 ## [0.1.0] - 2026-10-31
 
 First release.

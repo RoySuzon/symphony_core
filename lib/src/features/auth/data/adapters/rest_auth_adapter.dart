@@ -66,6 +66,7 @@ class RestAuthAdapter extends AuthAdapter {
     required this.endpoints,
     this.mapping = const AuthResponseMapping(),
     this.refreshTokenField = 'refresh_token',
+    this.refreshWithAccessToken = false,
     this.loginBody,
     this.refreshBody,
     this.refreshHeaders,
@@ -106,6 +107,17 @@ class RestAuthAdapter extends AuthAdapter {
   /// Field holding the refresh token in the default refresh request body
   /// (`{"refresh_token": "…"}`).
   final String refreshTokenField;
+
+  /// Whether the session is renewed with the current access token instead
+  /// of a refresh token.
+  ///
+  /// For backends whose refresh endpoint is an authenticated call that
+  /// issues a new access token while the old one is still valid. The refresh
+  /// request then carries the access token in the authorization header and,
+  /// unless [refreshBody] is set, has no body. Such a session can only be
+  /// renewed before it expires; `SessionTokenDelegate` refreshes it ahead of
+  /// time (see its `refreshBeforeExpiry`).
+  final bool refreshWithAccessToken;
 
   /// Builds the sign-in request body. Defaults to `credentials.fields`.
   final Object? Function(AuthCredentials credentials)? loginBody;
@@ -217,21 +229,34 @@ class RestAuthAdapter extends AuthAdapter {
   }
 
   @override
+  bool canRefresh(AuthTokens tokens) {
+    if (endpoints.refresh == null) return false;
+    return refreshWithAccessToken
+        ? tokens.accessToken.isNotEmpty
+        : tokens.canRefresh;
+  }
+
+  @override
   Future<AuthTokens> refresh(AuthTokens current) async {
     final path = endpoints.refresh;
-    if (path == null || !current.canRefresh) {
+    if (path == null || !canRefresh(current)) {
       throw const UnauthorizedFailure();
     }
-    final headers = refreshHeaders?.call(current);
+    final headers = <String, String>{
+      if (refreshWithAccessToken) ..._authorizationHeader(current),
+      ...?refreshHeaders?.call(current),
+    };
     final response = await _send(
       path,
       method: endpoints.refreshMethod,
       data:
           refreshBody != null
               ? refreshBody!(current)
+              : refreshWithAccessToken
+              ? null
               : <String, Object?>{refreshTokenField: current.refreshToken},
       options:
-          headers == null || headers.isEmpty
+          headers.isEmpty
               ? ApiRequestOptions.unauthenticated
               : ApiRequestOptions.unauthenticated.copyWith(headers: headers),
     );

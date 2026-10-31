@@ -1361,6 +1361,17 @@ Future<void> main() async {
   build request bodies; `parseSession`, `parseRefresh`, `parseUser`,
   `parseRegistration` replace the mapping; `sessionValidator` applies business
   rules after sign-in and restoration.
+- **Backends without refresh tokens**: `refreshWithAccessToken: true` renews
+  the session by calling `refresh` with the current access token in the
+  authorization header (no body unless `refreshBody` is set). Such a token can
+  only be renewed before it expires, so the session token delegate refreshes
+  it ahead of time (see below).
+- **Early refresh**: before each authenticated request, `SessionTokenDelegate`
+  refreshes an access token that expires within `refreshBeforeExpiry`
+  (default 60 seconds, capped at half the token's lifetime; `null` disables
+  it). A refresh that fails falls back to the current token. To change the
+  window, override `authTokenDelegateProvider` with your own
+  `SessionTokenDelegate(..., refreshBeforeExpiry: ...)`.
 - **Request policies**: sign-in, refresh, registration and recovery use
   `ApiRequestOptions.unauthenticated`; sign-out sends the token explicitly and
   never triggers a refresh. A `401` on sign-in becomes an `AuthFailure` with

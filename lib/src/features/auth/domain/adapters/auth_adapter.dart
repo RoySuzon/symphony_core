@@ -29,6 +29,13 @@ abstract class AuthAdapter {
     throw const UnauthorizedFailure();
   }
 
+  /// Whether [refresh] can be attempted with [tokens].
+  ///
+  /// Defaults to [AuthTokens.canRefresh] (a refresh token is present).
+  /// Override it for backends that renew a session with something else,
+  /// for example the still valid access token.
+  bool canRefresh(AuthTokens tokens) => tokens.canRefresh;
+
   /// Invalidates [session] on the backend. Local data is always cleared by
   /// the repository, even when this throws. Defaults to a no-op.
   Future<void> logout(AuthSession session) async {}

@@ -238,7 +238,7 @@ class AuthRepositoryImpl extends AuthRepository {
 
     var tokens = storedTokens;
     if (tokens.isExpired(leeway: expiryLeeway, now: _clock())) {
-      if (!tokens.canRefresh) {
+      if (!adapter.canRefresh(tokens)) {
         return _discard(
           'The persisted session expired and cannot be '
           'refreshed.',
@@ -393,7 +393,7 @@ class AuthRepositoryImpl extends AuthRepository {
 
   Future<AuthTokens?> _refresh() async {
     final session = _session;
-    if (session == null || !session.tokens.canRefresh) return null;
+    if (session == null || !adapter.canRefresh(session.tokens)) return null;
     final epoch = _epoch;
     final AuthTokens tokens;
     try {

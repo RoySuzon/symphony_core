@@ -10,7 +10,14 @@ import 'package:symphony_core/src/features/networking/data/api_client.dart';
 import 'package:symphony_core/src/features/networking/domain/api_request_options.dart';
 import 'package:symphony_core/src/features/storage/storage.dart';
 
-class MockAuthAdapter extends Mock implements AuthAdapter {}
+class MockAuthAdapter extends Mock implements AuthAdapter {
+  /// Replaces the default refresh rule ([AuthTokens.canRefresh]).
+  bool Function(AuthTokens tokens)? canRefreshRule;
+
+  @override
+  bool canRefresh(AuthTokens tokens) =>
+      canRefreshRule?.call(tokens) ?? tokens.canRefresh;
+}
 
 class MockApiClient extends Mock implements ApiClient {}
 

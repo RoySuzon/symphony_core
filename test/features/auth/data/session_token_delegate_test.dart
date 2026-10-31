@@ -180,4 +180,162 @@ void main() {
       expect(await delegate.getAccessToken(), isNull);
     });
   });
+
+  group('SessionTokenDelegate.refreshBeforeExpiry', () {
+    late MockAuthRepository repository;
+    late AuthSession current;
+    late DateTime now;
+    late int refreshCount;
+    late Future<AuthTokens?> Function() onRefresh;
+
+    // Two-hour tokens; the delegate first sees them at testNow.
+    final expiry = testNow.add(const Duration(hours: 2));
+    final aboutToExpire = expiry.subtract(const Duration(seconds: 30));
+    final oldTokens = testTokens(
+      access: 'old',
+      refresh: null,
+      expiresAt: expiry,
+    );
+    final renewedTokens = testTokens(
+      access: 'new',
+      refresh: null,
+      expiresAt: expiry.add(const Duration(hours: 2)),
+    );
+
+    /// A delegate that already saw the current token at [testNow].
+    Future<SessionTokenDelegate> createDelegate({
+      Duration? refreshBeforeExpiry = const Duration(seconds: 60),
+    }) async {
+      final delegate = SessionTokenDelegate(
+        repository: () => repository,
+        refreshBeforeExpiry: refreshBeforeExpiry,
+        clock: () => now,
+      );
+      now = testNow;
+      expect(await delegate.getAccessToken(), current.tokens.accessToken);
+      now = aboutToExpire;
+      return delegate;
+    }
+
+    setUp(() {
+      repository = MockAuthRepository();
+      current = testSession(tokens: oldTokens);
+      now = testNow;
+      refreshCount = 0;
+      onRefresh = () async {
+        current = current.copyWith(tokens: renewedTokens);
+        return renewedTokens;
+      };
+      when(() => repository.currentSession).thenAnswer((_) => current);
+      when(() => repository.refreshTokens()).thenAnswer((_) {
+        refreshCount++;
+        return onRefresh();
+      });
+    });
+
+    test('defaults to one minute', () {
+      expect(
+        SessionTokenDelegate(repository: () => repository).refreshBeforeExpiry,
+        const Duration(seconds: 60),
+      );
+    });
+
+    test('refreshes a token that expires within the window first', () async {
+      final delegate = await createDelegate();
+
+      expect(await delegate.getAccessToken(), 'new');
+      expect(refreshCount, 1);
+    });
+
+    test('keeps a token that expires later', () async {
+      final delegate = await createDelegate();
+      now = expiry.subtract(const Duration(minutes: 5));
+
+      expect(await delegate.getAccessToken(), 'old');
+      expect(refreshCount, 0);
+    });
+
+    test('keeps a token whose expiry is unknown', () async {
+      current = testSession(
+        tokens: const AuthTokens(accessToken: 'old', refreshToken: 'r'),
+      );
+      final delegate = await createDelegate();
+
+      expect(await delegate.getAccessToken(), 'old');
+      expect(refreshCount, 0);
+    });
+
+    test('can be disabled', () async {
+      final delegate = await createDelegate(refreshBeforeExpiry: null);
+
+      expect(await delegate.getAccessToken(), 'old');
+      expect(refreshCount, 0);
+    });
+
+    test('uses at most half of the lifetime of short-lived tokens', () async {
+      // 30-second tokens: the window shrinks from 60 s to 15 s.
+      current = testSession(
+        tokens: testTokens(
+          access: 'old',
+          refresh: null,
+          expiresAt: testNow.add(const Duration(seconds: 30)),
+        ),
+      );
+      final delegate = await createDelegate();
+
+      now = testNow.add(const Duration(seconds: 10));
+      expect(await delegate.getAccessToken(), 'old');
+      expect(refreshCount, 0);
+
+      now = testNow.add(const Duration(seconds: 16));
+      expect(await delegate.getAccessToken(), 'new');
+      expect(refreshCount, 1);
+    });
+
+    test('returns the current token when the refresh fails', () async {
+      onRefresh = () async => null;
+      final delegate = await createDelegate();
+
+      expect(await delegate.getAccessToken(), 'old');
+      expect(refreshCount, 1);
+    });
+
+    test('shares one refresh between concurrent requests', () async {
+      final pending = Completer<AuthTokens?>();
+      onRefresh = () async {
+        final tokens = await pending.future;
+        current = current.copyWith(tokens: tokens);
+        return tokens;
+      };
+      final delegate = await createDelegate();
+
+      final first = delegate.getAccessToken();
+      final second = delegate.getAccessToken();
+      pending.complete(renewedTokens);
+
+      expect(await Future.wait(<Future<String?>>[first, second]), <String?>[
+        'new',
+        'new',
+      ]);
+      expect(refreshCount, 1);
+    });
+
+    test('requests sent by the refresh itself do not refresh again', () async {
+      final delegate = await createDelegate();
+      String? tokenSeenByRefresh;
+      onRefresh = () async {
+        // An adapter whose refresh call goes through the authenticated client.
+        tokenSeenByRefresh = await delegate.getAccessToken();
+        current = current.copyWith(tokens: renewedTokens);
+        return renewedTokens;
+      };
+
+      expect(
+        await delegate.getAccessToken().timeout(const Duration(seconds: 1)),
+        'new',
+      );
+      expect(tokenSeenByRefresh, 'old');
+      expect(refreshCount, 1);
+    });
+  });
 }

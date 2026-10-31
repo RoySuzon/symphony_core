@@ -180,6 +180,28 @@ void main() {
       );
     }
 
+    test('asks the adapter whether expired tokens can be refreshed', () async {
+      // A backend that renews sessions with the access token itself.
+      adapter.canRefreshRule = (tokens) => tokens.accessToken.isNotEmpty;
+      final renewed = testTokens(access: 'access-2', refresh: null);
+      await persistSession(
+        keyValueStorage,
+        testSession(
+          tokens: testTokens(
+            refresh: null,
+            expiresAt: testNow.add(const Duration(seconds: 10)),
+          ),
+        ),
+      );
+      when(() => adapter.refresh(any())).thenAnswer((_) async => renewed);
+
+      final result = await repository.restoreSession();
+
+      expect(result.valueOrNull?.tokens, renewed);
+      expect(await repository.refreshTokens(), renewed);
+      verify(() => adapter.refresh(any())).called(2);
+    });
+
     test('discards expired tokens that cannot be refreshed', () async {
       await persistSession(
         keyValueStorage,

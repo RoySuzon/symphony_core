@@ -43,6 +43,7 @@ void main() {
     Object? Function(AuthTokens tokens)? refreshBody,
     Map<String, String> Function(AuthTokens tokens)? refreshHeaders,
     String refreshTokenField = 'refresh_token',
+    bool refreshWithAccessToken = false,
     AuthSession Function(Object? data)? parseSession,
     AuthTokens Function(Object? data, AuthTokens previous)? parseRefresh,
     AuthUser? Function(Object? data)? parseUser,
@@ -60,6 +61,7 @@ void main() {
       refreshBody: refreshBody,
       refreshHeaders: refreshHeaders,
       refreshTokenField: refreshTokenField,
+      refreshWithAccessToken: refreshWithAccessToken,
       parseSession: parseSession,
       parseRefresh: parseRefresh,
       parseUser: parseUser,
@@ -460,6 +462,74 @@ void main() {
 
       expect(tokens.accessToken, 'a2');
       expect(tokens.refreshToken, 'refresh-1');
+    });
+
+    group('refreshWithAccessToken', () {
+      // A backend without refresh tokens: the refresh endpoint is an
+      // authenticated call answered inside a {success, data} envelope.
+      final accessOnly = testTokens(access: 'a1', refresh: null);
+
+      test('can refresh without a refresh token', () {
+        final adapter = createAdapter(refreshWithAccessToken: true);
+
+        expect(adapter.canRefresh(accessOnly), isTrue);
+        expect(createAdapter().canRefresh(accessOnly), isFalse);
+        expect(
+          createAdapter(
+            endpoints: const RestAuthEndpoints(login: '/login'),
+            refreshWithAccessToken: true,
+          ).canRefresh(accessOnly),
+          isFalse,
+        );
+      });
+
+      test('sends the access token in the header and no body', () async {
+        responses['/auth/refresh'] =
+            () => <String, Object?>{
+              'success': true,
+              'data': <String, Object?>{
+                'accessToken': 'a2',
+                'tokenType': 'Bearer',
+                'expiresInSeconds': 7200,
+              },
+            };
+
+        final tokens = await createAdapter(
+          refreshWithAccessToken: true,
+          mapping: const AuthResponseMapping(
+            expiresIn: <String>['data.expiresInSeconds'],
+          ),
+        ).refresh(accessOnly);
+
+        expect(tokens.accessToken, 'a2');
+        expect(tokens.refreshToken, isNull);
+        expect(tokens.expiresAt, testNow.add(const Duration(hours: 2)));
+        final request = captured().single;
+        expect(request.path, '/auth/refresh');
+        expect(request.data, isNull);
+        expect(request.options.headers, <String, String>{
+          'Authorization': 'Bearer a1',
+        });
+        expect(request.options.requiresAuth, isFalse);
+        expect(request.options.refreshOnUnauthorized, isFalse);
+      });
+
+      test('merges refreshHeaders and honours refreshBody', () async {
+        responses['/auth/refresh'] = () => <String, Object?>{'token': 'a2'};
+
+        await createAdapter(
+          refreshWithAccessToken: true,
+          refreshBody: (t) => <String, Object?>{'device': 'phone'},
+          refreshHeaders: (t) => <String, String>{'X-Device': 'phone'},
+        ).refresh(accessOnly);
+
+        final request = captured().single;
+        expect(request.data, <String, Object?>{'device': 'phone'});
+        expect(request.options.headers, <String, String>{
+          'Authorization': 'Bearer a1',
+          'X-Device': 'phone',
+        });
+      });
     });
 
     test('is unauthorized without endpoint or refresh token', () async {
